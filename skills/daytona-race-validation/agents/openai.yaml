@@ -1,0 +1,4 @@
+interface:
+  display_name: "Daytona Race Validation"
+  short_description: "Verify native races, visuals, AI and control evidence"
+  default_prompt: "Use $daytona-race-validation to check the current package against its unmet gates and report only evidence-backed results."

@@ -1,0 +1,22 @@
+{
+  "format": "daytona-course-design-v1",
+  "game": "daytona2",
+  "course": 1,
+  "name": "Belém — Orla e Cidade Velha (arcade prototype)",
+  "warp": {
+    "type": "xz-composed-splines-v1",
+    "x_by_z": [[-340, 0], [-260, -10], [-120, 0], [0, 0], [90, 18], [220, 18], [320, 0]],
+    "z_by_x": [[-300, 0], [-170, 0], [-60, -30], [90, 30], [230, 0], [330, 0]],
+    "speed_factor": 1,
+    "height_scale": 0.125
+  },
+  "route_speed": {"type": "curvature-braking-v1", "lateral_acceleration": 0.015, "braking_acceleration": 0.008, "minimum_speed": 0.45},
+  "rolling_start": {"type": "course-scoped-delay-v1", "extra_frames": 246},
+  "race_pace": {"type": "beginner-lap-budget-v1", "scale": 2.5},
+  "spawn_speed": {"type": "native-route-cap-v1"},
+  "local_props": {"type": "native-rigid-props-v1"},
+  "wrecks": {"type": "native-surface-wrecks-v1"},
+  "minimap": {"type": "native-road-warp-v1"},
+  "world_props": {"type": "native-world-props-v1"},
+  "animated_meshes": {"type": "native-local-mesh-warp-v1"}
+}

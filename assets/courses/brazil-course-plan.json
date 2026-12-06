@@ -1,0 +1,62 @@
+{
+  "format": "daytona-city-course-plan-v1",
+  "target": "Daytona USA 2 inside modified Keisho",
+  "status": "Design and geographic preparation; neither city course is playable yet",
+  "preserve": ["original ROM archives", "Neon Switchyard", "Switchback Alpha", "Sega Evolution", "Wild Arcade"],
+  "courses": [
+    {
+      "id": "belem",
+      "priority": 1,
+      "name": "Belém — Circuito da Cidade Velha",
+      "status": "Geographic route draft in progress",
+      "region": "Cidade Velha and Campina, Belém, Pará, Brasil",
+      "design_intent": "Recognizable downtown street relationships and purpose-built city scenery; arcade widening and corner adjustments must be identified, not presented as a surveyed replica.",
+      "landmarks": ["Mercado Ver-o-Peso", "Estação das Docas", "Praça do Relógio", "Catedral da Sé", "Forte do Presépio"],
+      "visual_direction": ["Guajará waterfront", "market towers and stalls", "restored port warehouses and cranes", "tiled historic facades", "warm tropical light"],
+      "route_waypoints_lat_lon": [
+        {"label": "Docas approach", "coordinate": [-1.4497551, -48.5005983]},
+        {"label": "Ver-o-Peso waterfront", "coordinate": [-1.4527170, -48.5038263]},
+        {"label": "Cidade Velha / Sé", "coordinate": [-1.4554995, -48.5046135]},
+        {"label": "Inland return", "coordinate": [-1.4550, -48.5012]},
+        {"label": "Campina return", "coordinate": [-1.4515, -48.4999]}
+      ],
+      "sources": [
+        "https://www.gov.br/iphan/pt-br/patrimonio-cultural/patrimonio-material/bens-tombados/conjuntos-urbanos-tombados-cidades-historicas/norte/belem-pa",
+        "https://estacaodasdocas.com/",
+        "https://verotur.pa.senac.br/pt-br/categoria/10/",
+        "https://www.openstreetmap.org/copyright"
+      ]
+    },
+    {
+      "id": "rio",
+      "priority": 2,
+      "name": "Rio de Janeiro — Circuito Atlântico",
+      "status": "Queued after the Belém playable milestone; no package built",
+      "region": "Zona Sul, Rio de Janeiro, Brasil",
+      "design_intent": "A separate coastal circuit investigating Copacabana, Arpoador, Ipanema and a Lagoa-side return; road connectivity, total length and feasible closure must be verified before fixing the route.",
+      "landmarks": ["Copacabana beachfront", "Arpoador", "Ipanema beachfront", "Lagoa Rodrigo de Freitas"],
+      "visual_direction": ["Atlantic surf and beaches", "black-and-white promenade patterns", "coastal apartment blocks", "granite mountain skyline", "golden-hour lighting"],
+      "racing_direction": ["longer sweeping coastal straights", "a technical transition around Arpoador", "a contrasting inland return"],
+      "sources": [
+        "https://riotur.rio/que_fazer/rio-praias/",
+        "https://riotur.rio/wp-content/uploads/2023/04/Mapa-Turistico-da-Cidade-do-Rio-de-Janeiro.pdf"
+      ]
+    }
+  ],
+  "build_sequence": [
+    "Obtain attributed street and landmark references, then verify a simple closed route.",
+    "Author a distinct native road/collision layout; retain source-to-game coordinate bindings.",
+    "Build original city landmark meshes and streetscape, replacing incompatible old scenery rather than merely renaming signs.",
+    "Bind AI lanes, spawn grid, barriers, checkpoints and minimap to the same route.",
+    "Package separately with reversible launcher and editable source.",
+    "Verify normal controls, complete native laps and AI behavior; capture real gameplay in both visual presets.",
+    "Only then advance Rio from planning to production."
+  ],
+  "completion_gates": [
+    "A recognizable city-specific layout and environment, not the existing Switchyard under a new name.",
+    "Visible road, collision, AI, spawn positions, minimap and checkpoint/lap logic agree.",
+    "A real native race finish and recorded input checks, not just a map or rendered concept.",
+    "Separate working launchers and preserved originals/presets.",
+    "Reproducible source, tests, screenshots and explicit remaining limitations."
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "format": "daytona-development-handoff-v1",
+  "updated": "2026-12-06",
+  "priority": ["Respect the requested development stop", "Resume Rio identity and independent driving checks only when requested"],
+  "status": "Public source snapshot only. Belém has private automated native evidence; Rio v2 city identity remains unmet. Neither city is release-ready. See docs/status.md.",
+  "artifacts": {
+    "city_plan": "assets/courses/brazil-course-plan.json",
+    "status": "docs/status.md",
+    "belem_design": "assets/courses/belem-arcade-prototype.json",
+    "rio_design": "assets/courses/rio-arcade-prototype.json",
+    "belem_route": "runtime/course-research/belem-route-validated-v1/route.json",
+    "belem_osm": "runtime/course-research/belem-reference-v1/map-downtown.osm",
+    "keyboard_evidence": "runtime/course-research/belem-city-keys-v1/keyboard-proof.json"
+  },
+  "tasks": [
+    {"id": "belem-native-city-core", "status": "done", "depends_on": [], "action": "Private automated native laps, restart and inspected core Belém identity; not human driving or public evidence."},
+    {"id": "rio-city-identity", "status": "queued", "depends_on": ["belem-native-city-core"], "action": "When development resumes, make skyline and promenade recognizable in actual driving views, then capture and verify a fresh same-package lap/restart."},
+    {"id": "normal-controls-and-human-laps", "status": "blocked", "depends_on": [], "action": "Requires an unlocked host and an independent physical driving check; never bypass security or infer this result from an automated driver."}
+  ]
+}

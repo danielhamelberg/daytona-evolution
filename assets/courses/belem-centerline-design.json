@@ -1,0 +1,24 @@
+{
+  "format": "city-centerline-design-v1",
+  "route_sha256": "b4aafb44477780bd2bfe2a13223796109c09191aff8e7d1c30701c50a46ec513",
+  "source_paths": {
+    "osm": "runtime/course-research/belem-reference-v1/map-downtown.osm",
+    "plan": "assets/courses/brazil-course-plan.json"
+  },
+  "simplification_metres": 5,
+  "minimum_radius_metres": 18,
+  "maximum_deviation_metres": 30,
+  "widths": [
+    {"distance_metres": 0, "width_metres": 12},
+    {"distance_metres": 40, "width_metres": 16},
+    {"distance_metres": 422.8225838572085, "width_metres": 16},
+    {"distance_metres": 462.8225838572085, "width_metres": 12},
+    {"distance_metres": 2401.7032456873944, "width_metres": 12}
+  ],
+  "omit_source_controls": [
+    {
+      "source_index": 30,
+      "reason": "Omit this working control to remove the 5.994771 m kink against source 32; retain the immutable mapped route. The 18 m minimum corner radius is unchanged and the complete 12-16 m corridor must pass the 30 m symmetric geographic-deviation gate."
+    }
+  ]
+}

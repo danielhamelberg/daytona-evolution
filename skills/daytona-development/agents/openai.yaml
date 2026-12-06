@@ -1,0 +1,4 @@
+interface:
+  display_name: "Daytona Development"
+  short_description: "Continue Daytona work with a compact verified handoff"
+  default_prompt: "Use $daytona-development to inspect the handoff and implement the next dependency-ready Belém task with focused tests."

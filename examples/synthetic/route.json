@@ -1,0 +1,80 @@
+{
+  "course_id": "synthetic",
+  "name": "Synthetic Arcade Loop",
+  "route_xz_metres": [
+    [
+      0,
+      0
+    ],
+    [
+      300,
+      0
+    ],
+    [
+      340,
+      40
+    ],
+    [
+      340,
+      200
+    ],
+    [
+      300,
+      240
+    ],
+    [
+      40,
+      240
+    ],
+    [
+      0,
+      200
+    ],
+    [
+      0,
+      0
+    ]
+  ],
+  "route_node_ids": [
+    100,
+    101,
+    102,
+    103,
+    104,
+    105,
+    106,
+    100
+  ],
+  "anchors": [
+    {
+      "node": 100,
+      "label": "Anchor 0"
+    },
+    {
+      "node": 101,
+      "label": "Anchor 1"
+    },
+    {
+      "node": 103,
+      "label": "Anchor 3"
+    },
+    {
+      "node": 105,
+      "label": "Anchor 5"
+    }
+  ],
+  "source_sha256": "8559bd1603acaa8a2835405409b782ac7a9ab512fd6718d6c5e31a898356f99d",
+  "plan_sha256": "3453fe0878e73f288d7ee2ddcd33f6ef1279369cc929a875f8fea2c7c03a3ca9",
+  "projection": {
+    "type": "local-equirectangular-metres",
+    "origin_lat_lon": [
+      0.0,
+      0.0
+    ],
+    "axes": [
+      "east",
+      "south"
+    ]
+  },
+  "attribution": "Original synthetic coordinates; not OpenStreetMap data, Bel\u00e9m geography or game data."
+}

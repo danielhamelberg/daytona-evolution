@@ -1,0 +1,14 @@
+{
+  "format": "daytona-native-city-host-v1",
+  "source_crom_sha256": "aaab030bdb1b8fe7d7115e4e20ae046c7d641034f9b29cb5875e32ab68f40994",
+  "original_model": 14777258,
+  "reference_offset": 5276780,
+  "native_world_anchor": [65, 300, 0],
+  "method": "Recover the common world-to-view matrix from a submitted static model and its known placed origin; invert that matrix against the original sky submission. Relative rotation is identity and inferred anchor agrees within 0.00002 native units in all three frame-6000 traces.",
+  "observations": [
+    {"capture": "belem-arcade-city-race-v1", "scene_sha256": "f703d3f4e7075b83490a450a46b75c63c5917aeed918778528ca1e02a9191257", "binary_sha256": "453993a146e20d2d95448d3befda50ea0fc5f28ceb4544f7dc38cecd4a145575", "rom_sha256": "81074e77e244970ce4cf29523431f91571c4be9882f3a3bc5bb3b0ab9b19d890"},
+    {"capture": "belem-arcade-city-race-v2", "scene_sha256": "28b1241e1e142f8999555315d86b6dfa66af6e4d4f0312e80a07ec20cf07e604", "binary_sha256": "895be22299da56c41c5bc44edd1cf0cfc3e805ed58144b3cd0e99336f8246da7", "rom_sha256": "e13b68d17e58d1f5350734540ca3663bff18348ad38d1ceba48197195153a85f"},
+    {"capture": "belem-arcade-city-race-v4", "scene_sha256": "3dfaf736d4b90cd76e55dbe727785c768230385f2af4f623ff7f8576bd17e0ba", "binary_sha256": "895be22299da56c41c5bc44edd1cf0cfc3e805ed58144b3cd0e99336f8246da7", "rom_sha256": "2fee34c8e1f1ac0b64d8d975f6df4810d55153a858029112ab4092cf0fd2b13e"}
+  ],
+  "limitations": "Empirical CPU-applied placement, not the bank graph origin. Each build still requires continuous gameplay visibility, restart and native-lap evidence. Does not certify other course selections, cameras or race settings."
+}

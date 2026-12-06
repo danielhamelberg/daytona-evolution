@@ -1,0 +1,15 @@
+{
+  "format": "daytona-course-design-v1",
+  "game": "daytona2",
+  "course": 1,
+  "name": "Sega Evolution: Switchback Experiment",
+  "status": "Experimental layout source, not a finished playable track",
+  "intent": "Introduce genuine alternating bends into both straights, preserving the original start-line region while native collision and AI paths follow the new route.",
+  "warp": {
+    "type": "xz-shear-sine-cubed",
+    "start_z": -10.0,
+    "end_z": 170.0,
+    "amplitude": 22.0,
+    "speed_factor": 0.55
+  }
+}

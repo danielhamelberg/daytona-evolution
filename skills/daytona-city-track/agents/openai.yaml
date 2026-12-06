@@ -1,0 +1,4 @@
+interface:
+  display_name: "Daytona City Tracks"
+  short_description: "Build Belém, then Rio, as native Daytona courses"
+  default_prompt: "Use $daytona-city-track to implement the next tested Belém geometry milestone without overwriting existing courses."

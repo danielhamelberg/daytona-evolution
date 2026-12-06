@@ -1,0 +1,11 @@
+{
+  "format": "daytona-course-design-v1",
+  "game": "daytona2",
+  "course": 1,
+  "name": "Switchback race alpha with native course minimap",
+  "warp": {"type": "xz-shear-sine-cubed", "start_z": -10, "end_z": 170, "amplitude": 22, "speed_factor": 1},
+  "route_speed": {"type": "curvature-braking-v1", "lateral_acceleration": 0.015, "braking_acceleration": 0.008, "minimum_speed": 0.45},
+  "rolling_start": {"type": "course-scoped-delay-v1", "extra_frames": 394},
+  "race_pace": {"type": "beginner-lap-budget-v1", "scale": 1.65},
+  "minimap": {"type": "native-road-warp-v1"}
+}

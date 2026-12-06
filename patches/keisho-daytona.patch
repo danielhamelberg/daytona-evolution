@@ -1,0 +1,1272 @@
+diff --git a/shaders/model3_r3d.frag b/shaders/model3_r3d.frag
+index 723ded9..8e4102e 100644
+--- a/shaders/model3_r3d.frag
++++ b/shaders/model3_r3d.frag
+@@ -70,6 +70,7 @@ layout(std140, set = 0, binding = 0) uniform R3DUniforms {
+     uint  replaceXY;
+     uint  replaceWH;
+     uint  anisoTaps;
++    float arcadeStyle;
+ };
+ 
+ #define textureInverted bool(b_textureInverted)
+@@ -605,6 +606,13 @@ void main()
+ 
+     // Final clamp, needed for correct shading in dimmed light and dark ambients
+     finalData.rgb = min(finalData.rgb, vec3(1.0));
++    if (arcadeStyle > 0.0) {
++        float luminance = dot(finalData.rgb, vec3(0.2126, 0.7152, 0.0722));
++        float inkTone = floor(luminance * 7.0 + 0.5) / 7.0;
++        vec3 celColour = finalData.rgb * (inkTone / max(luminance, 0.001));
++        celColour = mix(vec3(inkTone), celColour, 1.25);
++        finalData.rgb = mix(finalData.rgb, clamp(celColour, 0.0, 1.0), arcadeStyle);
++    }
+ 
+     vec3 lSpotFogColor = spotFogColor.rgb * fogAttenuation * fogColour.rgb * lobeFogEffect;
+ 
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 3ad8bb4..3a452fa 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -44,6 +44,8 @@ add_library(sm2_render STATIC
+     render/geometry.cpp
+     render/image_write.cpp
+     render/model3/frame_plan.cpp
++    render/model3/layer_assets.cpp
++    ../3rdparty/xbrz/xbrz/xbrz.cpp
+     render/model3/model3_frame.cpp
+     render/model3/r3d_math.cpp
+     render/model3/r3d_model.cpp
+@@ -68,6 +70,7 @@ target_link_libraries(sm2_render
+         sm2_miniz
+         sm2_stb
+ )
++target_include_directories(sm2_render PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../3rdparty/xbrz/xbrz")
+ 
+ # ---------------------------------------------------------------------------
+ # sm2_render_vk — Vulkan backend (opt-in: SM2_BUILD_VULKAN)
+@@ -327,6 +330,7 @@ target_link_libraries(sm2_hw
+ # sm2_machines below so the two do not depend on each other.
+ 
+ add_library(sm2_hw_model3 STATIC
++    hw/model3/course_model_bank.cpp
+     hw/model3/drive_board.cpp
+     hw/model3/jtag.cpp
+     hw/model3/model3.cpp
+diff --git a/src/hw/model3/model3.cpp b/src/hw/model3/model3.cpp
+index ee704eb..21da087 100644
+--- a/src/hw/model3/model3.cpp
++++ b/src/hw/model3/model3.cpp
+@@ -67,12 +67,15 @@
+ 
+ #include "core/archive.h"
+ #include "hw/model3/byteswap.h"
++#include "hw/model3/course_drive.h"
+ #include "core/log.h"
+ #include "hw/save_state_io.h"
+ 
+ #include <algorithm>
+ #include <bit>
++#include <cmath>
+ #include <cstdio>
++#include <cstdlib>
+ #include <cstring>
+ #include <filesystem>
+ 
+@@ -125,7 +128,12 @@ Model3::Model3()
+     m_tilegen_copy[1].assign(TileGen::kVramBytes, 0);
+ }
+ 
+-Model3::~Model3() = default;
++Model3::~Model3()
++{
++    if (m_course_trace) std::fclose(m_course_trace);
++    if (m_course_ai_trace) std::fclose(m_course_ai_trace);
++    if (m_course_actor_trace) std::fclose(m_course_actor_trace);
++}
+ 
+ // =============================================================================
+ // Initialisation
+@@ -216,8 +224,90 @@ bool Model3::init(const rom::GameSpec& game, rom::RomSet roms)
+         SM2_ERROR("model3: '%s' has no crom region", game.name.c_str());
+         return false;
+     }
++    m_course_model_bank.reset();
++    const char* model_bank_path = std::getenv("DAYTONA_COURSE_MODEL_BANK");
++    if (CourseModelBank::required(m_roms.region("vrom")) || (model_bank_path && *model_bank_path)) {
++        if (game.name != "daytona2" || !model_bank_path || !*model_bank_path) {
++            SM2_ERROR("marked Daytona course requires DAYTONA_COURSE_MODEL_BANK");
++            return false;
++        }
++        try {
++            m_course_model_bank = CourseModelBank::load(model_bank_path, m_roms.region("crom"),
++                                                        m_roms.region("banked_crom"), m_roms.region("vrom"));
++        } catch (const std::exception& error) {
++            SM2_ERROR("cannot load course models: %s", error.what());
++            return false;
++        }
++        SM2_INFO("loaded guarded Daytona course model bank");
++    }
+     build_memory(m_roms);
+ 
++    if (m_course_trace) {
++        std::fclose(m_course_trace);
++        m_course_trace = nullptr;
++    }
++    m_course_trace_path.clear();
++    if (m_course_ai_trace) {
++        std::fclose(m_course_ai_trace);
++        m_course_ai_trace = nullptr;
++    }
++    const char* course_drive = std::getenv("DAYTONA_COURSE_DRIVE");
++    if (m_course_actor_trace) {
++        std::fclose(m_course_actor_trace);
++        m_course_actor_trace = nullptr;
++    }
++    m_course_drive = course_drive && std::strcmp(course_drive, "1") == 0;
++    if (m_course_drive && game.name != "daytona2") {
++        SM2_ERROR("course driving diagnostic currently supports only daytona2");
++        return false;
++    }
++    if (const char* path = std::getenv("DAYTONA_COURSE_TRACE"); path && *path) {
++        if (game.name != "daytona2") {
++            SM2_ERROR("course trace currently supports only daytona2");
++            return false;
++        }
++        m_course_trace = std::fopen(path, "wx");
++        if (!m_course_trace) {
++            SM2_ERROR("cannot create new course trace '%s'", path);
++            return false;
++        }
++        m_course_trace_path = path;
++        std::fprintf(m_course_trace, "frame,scene,course,race_flag,slot,address,is_player,flags,x,y,z,speed,"
++                                    "angle_28,angle_2a,angle_2c,segment,previous_segment,path_offset,surface,field_11e,field_120,"
++                                    "input_steer,input_accel,input_brake,credited_laps,raw_laps,sequence_segment,"
++                                    "checkpoint_mask,checkpoint_required,player_credited_laps,required_laps,race_clock,"
++                                    "finish_flag,scene_phase,intro_timer,task\n");
++    }
++    if (const char* path = std::getenv("DAYTONA_COURSE_AI_TRACE"); path && *path) {
++        if (!m_course_trace || game.name != "daytona2") {
++            SM2_ERROR("AI course trace requires the daytona2 course trace");
++            return false;
++        }
++        m_course_ai_trace = std::fopen(path, "wx");
++        if (!m_course_ai_trace) {
++            SM2_ERROR("cannot create new AI course trace '%s'", path);
++            return false;
++        }
++        std::fprintf(m_course_ai_trace, "frame,slot,address,route,route_valid,route_speed,velocity_yaw,path_heading,"
++                                       "lateral_offset,steering,throttle,brake,controller,field_b7,field_c8,"
++                                       "surface_flags,recovery_timer,field_18,field_90,acceleration_ratio,field_2c4,"
++                                       "offset_318,offset_31c\n");
++    }
++
++    if (const char* path = std::getenv("DAYTONA_COURSE_ACTOR_TRACE"); path && *path) {
++        if (!m_course_trace || game.name != "daytona2") {
++            SM2_ERROR("Actor course trace requires the daytona2 course trace");
++            return false;
++        }
++        m_course_actor_trace = std::fopen(path, "wx");
++        if (!m_course_actor_trace) {
++            SM2_ERROR("cannot create new actor course trace '%s'", path);
++            return false;
++        }
++        std::fprintf(m_course_actor_trace, "frame,scene,course,camera_segment,mode,mode_detail,controller_pause,"
++                                          "finish_flag,player_flags,player_camera_state,index,address,initializer,object_hex\n");
++    }
++
+     m_mpc.set_model(m_stepping >= 0x20 ? 0x106 : 0x105);
+     m_mpc.attach_bus(&m_pci);
+     m_pci = PciBus{};
+@@ -545,11 +635,141 @@ void Model3::end_frame()
+     if (m_net && m_run_net_board) m_net->run_frame();
+     m_rtc.advance(m_sched.now() - m_frame_start, m_cpu_hz);
+     ++m_frames;
++    if (m_course_trace) trace_course_frame();
++}
++
++void Model3::trace_course_frame()
++{
++    if (m_frames % 6 != 0) return;
++    const u32 player = load_be32(m_ram.data() + 0x105898);
++    auto valid_car = [this](u32 address) {
++        return address >= 0x100000 && address <= m_ram.size() - 0x400 && (address & 3) == 0;
++    };
++    auto write_car = [&](int slot, u32 address) {
++        const bool valid = valid_car(address);
++        auto word = [&](u32 offset) { return valid ? load_be32(m_ram.data() + address + offset) : 0u; };
++        auto half = [&](u32 offset) { return valid ? load_be16(m_ram.data() + address + offset) : u16{0}; };
++        auto number = [&](u32 offset) { return static_cast<double>(std::bit_cast<float>(word(offset))); };
++        std::fprintf(m_course_trace,
++                     "%llu,%u,%u,%u,%d,%u,%u,%u,%.9g,%.9g,%.9g,%.9g,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,"
++                     "%u,%d,%u,%u,%u,%u,%u,%d,%d,%u,%d,%u\n",
++                     static_cast<unsigned long long>(m_frames), m_ram[0x105005], m_ram[0x105FC4],
++                     m_ram[0x1054C9], slot, address, static_cast<unsigned>(valid && address == player), word(0),
++                     number(0x1C), number(0x20), number(0x24), number(0x34),
++                     half(0x28), half(0x2A), half(0x2C), half(0x112), half(0x114), half(0x116), word(0x30),
++                     half(0x11E), half(0x120), m_inputs.analog[0], m_inputs.analog[1], m_inputs.analog[2],
++                     half(0x98), static_cast<s16>(half(0x9A)), half(0x122),
++                     load_be32(m_ram.data() + 0x106228), load_be32(m_ram.data() + 0x10622C),
++                     load_be16(m_ram.data() + 0x106232), load_be16(m_ram.data() + 0x105016),
++                     static_cast<s32>(load_be32(m_ram.data() + 0x105010)),
++                     static_cast<s32>(load_be32(m_ram.data() + 0x1062C4)), m_ram[0x105006],
++                     static_cast<s32>(load_be32(m_ram.data() + 0x105008)), word(0x0C));
++        if (m_course_ai_trace && valid && address <= m_ram.size() - 0x1000) {
++            const auto crom = m_roms.region("crom");
++            const u32 route = word(0x118);
++            const u64 point = static_cast<u64>(route) + half(0x116);
++            const u8* record = nullptr;
++            if (half(0x116) % 28 == 0 && half(0x116) < 200 * 28) {
++                if (route >= 0xFF800000 && point + 28 <= u64{0xFF800000} + crom.size())
++                    record = crom.data() + point - 0xFF800000;
++                else if (route >= 0x100000 && point + 28 <= m_ram.size())
++                    record = m_ram.data() + point;
++            }
++            const double route_speed = record ? std::bit_cast<float>(load_be32(record + 12)) : 0.0;
++            std::fprintf(m_course_ai_trace,
++                         "%llu,%d,%u,%u,%u,%.9g,%u,%u,%.9g,%d,%u,%u,%u,%u,%u,%u,%u,%u,%.9g,%.9g,%.9g,%.9g,%.9g\n",
++                         static_cast<unsigned long long>(m_frames), slot, address, route, static_cast<unsigned>(record != nullptr),
++                         route_speed, half(0x48), half(0x302), number(0x30C), static_cast<s32>(word(0xC0)),
++                         word(0x100), word(0xBC), word(0xF18), m_ram[address + 0xB7], m_ram[address + 0xC8],
++                         half(0x1B4), half(0x8C), word(0x18), number(0x90), number(0x2E0), number(0x2C4),
++                         number(0x318), number(0x31C));
++        }
++    };
++    write_car(-1, player);
++    u32 list = 0x106890;
++    const u32 controller = load_be32(m_ram.data() + 0x105894);
++    if (m_ram[0x735108] == 3 && valid_car(controller)
++        && (load_be32(m_ram.data() + controller + 0x20) & 2)) list = 0x380480;
++    const u32 count = std::min<u32>(m_ram[0x106882], 64);
++    for (u32 slot = 0; slot < count; ++slot) {
++        const u32 address = load_be32(m_ram.data() + list + slot * 8);
++        if (valid_car(address)) write_car(static_cast<int>(slot), address);
++    }
++    if (m_course_actor_trace && m_ram[0x105FC4] == 1) {
++        const u32 pool = load_be32(m_ram.data() + 0x1058C4);
++        const u32 camera = load_be32(m_ram.data() + 0x1058E4);
++        const u32 manager = load_be32(m_ram.data() + 0x105940);
++        const int camera_segment = valid_car(camera) ? load_be16(m_ram.data() + camera + 0x14) : -1;
++        const s32 paused = valid_car(manager) ? static_cast<s32>(load_be32(m_ram.data() + manager + 0x58)) : -1;
++        const bool full_player = valid_car(player) && player <= m_ram.size() - 0x1000;
++        const u32 player_flags = full_player ? load_be32(m_ram.data() + player) : 0;
++        const unsigned camera_state = full_player ? m_ram[player + 0xF4D] : 255;
++        if (pool >= 0x100000 && pool <= m_ram.size() - 119 * 128 && (pool & 3) == 0) {
++            constexpr char digits[] = "0123456789abcdef";
++            for (u32 index = 0; index < 119; ++index) {
++                const u32 address = pool + index * 128;
++                if (load_be32(m_ram.data() + address + 8) != 128) continue;
++                char state[257];
++                for (u32 offset = 0; offset < 128; ++offset) {
++                    const u8 value = m_ram[address + offset];
++                    state[offset * 2] = digits[value >> 4];
++                    state[offset * 2 + 1] = digits[value & 15];
++                }
++                state[256] = '\0';
++                std::fprintf(m_course_actor_trace, "%llu,%u,%u,%d,%u,%u,%d,%d,%u,%u,%u,%u,%u,%s\n",
++                             static_cast<unsigned long long>(m_frames), m_ram[0x105005], m_ram[0x105FC4],
++                             camera_segment, m_ram[0x735108], m_ram[0x735114], paused,
++                             static_cast<s32>(load_be32(m_ram.data() + 0x1062C4)), player_flags, camera_state,
++                             index, address, load_be32(m_ram.data() + 0xBA8DC + index * 32 + 20), state);
++            }
++        }
++    }
++    if (m_frames % 600 == 0) {
++        std::fflush(m_course_trace);
++        if (m_course_ai_trace) std::fflush(m_course_ai_trace);
++        if (m_course_actor_trace) std::fflush(m_course_actor_trace);
++    }
++    if (m_frames == 4800 || m_frames == 6000) {
++        const std::string path = m_course_trace_path + "." + std::to_string(m_frames) + ".ram";
++        if (std::FILE* output = std::fopen(path.c_str(), "wbx")) {
++            if (std::fwrite(m_ram.data(), 1, m_ram.size(), output) != m_ram.size())
++                SM2_ERROR("incomplete course RAM snapshot '%s'", path.c_str());
++            std::fclose(output);
++        } else {
++            SM2_ERROR("cannot create course RAM snapshot '%s'", path.c_str());
++        }
++    }
++}
++
++void Model3::drive_course_frame()
++{
++    if (m_ram[0x105FC4] != 1 || (m_ram[0x105005] != 16 && m_ram[0x105005] != 17)) return;
++    const u32 player = load_be32(m_ram.data() + 0x105898);
++    if (player < 0x100000 || player > m_ram.size() - 0x400 || (player & 3)) return;
++    const u32 route = load_be32(m_ram.data() + player + 0x118);
++    const u32 count = load_be32(m_ram.data() + 0x105FB4) + 1;
++    const u32 segment = load_be16(m_ram.data() + player + 0x116) / 28;
++    const auto crom = m_roms.region("crom");
++    if (count != 192 || segment >= count || route < 0xFF800000
++        || static_cast<u64>(route - 0xFF800000) + count * 28 > crom.size()) return;
++    auto coordinate = [&](u32 point, u32 axis) {
++        return static_cast<double>(std::bit_cast<float>(load_be32(crom.data() + route - 0xFF800000 + (point % count) * 28 + axis)));
++    };
++    const double position_x = static_cast<double>(std::bit_cast<float>(load_be32(m_ram.data() + player + 0x1C)));
++    const double position_z = static_cast<double>(std::bit_cast<float>(load_be32(m_ram.data() + player + 0x24)));
++    const double speed = static_cast<double>(std::bit_cast<float>(load_be32(m_ram.data() + player + 0x34)));
++    const double delta_x = coordinate(segment + 2, 0) - position_x;
++    const double delta_z = coordinate(segment + 2, 8) - position_z;
++    const double yaw = load_be16(m_ram.data() + player + 0x2A) * (2 * 3.141592653589793 / 65536);
++    const auto controls = course_drive_inputs(delta_x, delta_z, yaw, speed);
++    if (!controls) return;
++    std::copy(controls->begin(), controls->end(), m_inputs.analog.begin());
+ }
+ 
+ void Model3::run_frame()
+ {
+     if (!m_initialised) return;
++    if (m_course_drive) drive_course_frame();
+     reset_core_profile();
+     m_in_frame = true;
+     begin_frame();
+@@ -563,6 +783,7 @@ void Model3::publish_frame()
+     const unsigned b = m_published ^ 1u;
+     VideoFrame& f    = m_frames_out[b];
+     m_real3d.publish(b, f);
++    f.course_model_bank = m_course_model_bank;
+     f.tilegen_vram  = m_tilegen_copy[b];
+     f.tilegen_writes.swap(m_tilegen_writes);
+     m_tilegen_writes.clear();
+diff --git a/src/hw/model3/model3.h b/src/hw/model3/model3.h
+index b6efbad..8c6d47c 100644
+--- a/src/hw/model3/model3.h
++++ b/src/hw/model3/model3.h
+@@ -50,6 +50,7 @@
+ #include "rom/rom_set.h"
+ 
+ #include <array>
++#include <cstdio>
+ #include <memory>
+ #include <string>
+ #include <vector>
+@@ -228,6 +229,8 @@ private:
+     void schedule_sound_slices();
+     void run_cpu_until_frame_end();
+     void end_frame();
++    void trace_course_frame();
++    void drive_course_frame();
+     void run_sound_to_now();
+     void publish_frame();
+     void track_tilegen(bool on);
+@@ -248,6 +251,12 @@ private:
+     bool m_log_unmapped = false;
+     bool m_has_gun = false;
+     std::string m_nvram_directory;
++    std::FILE* m_course_trace = nullptr;
++    std::FILE* m_course_ai_trace = nullptr;
++    std::FILE* m_course_actor_trace = nullptr;
++    std::shared_ptr<const CourseModelBank> m_course_model_bank;
++    std::string m_course_trace_path;
++    bool m_course_drive = false;
+ 
+     // -- memory (guest byte order) --
+     cpu::PageMap    m_pages;
+diff --git a/src/hw/model3/video_frame.h b/src/hw/model3/video_frame.h
+index 03ba329..2ca505c 100644
+--- a/src/hw/model3/video_frame.h
++++ b/src/hw/model3/video_frame.h
+@@ -17,6 +17,7 @@
+ #pragma once
+ 
+ #include "core/types.h"
++#include "hw/model3/course_model_bank.h"
+ #include "rom/game.h"
+ 
+ #include <array>
+@@ -86,6 +87,7 @@ struct VideoFrame {
+     std::span<const u32> culling_hi;
+     std::span<const u32> polygon_ram;
+     std::span<const u32> vrom;         ///< Constant after load; shared, not copied.
++    std::shared_ptr<const CourseModelBank> course_model_bank;
+     std::span<const u16> texture_ram;  ///< kTextureSize * kTextureSize texels.
+ 
+     /// Changed since the previous frame; `texture_reset` means all of it.
+diff --git a/src/main.cpp b/src/main.cpp
+index 6fdae83..e39a09d 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -1931,7 +1931,7 @@ int main(int argc, char** argv)
+                                options.config.render_scale};
+         };
+         osd::WindowConfig window_config;
+-        window_config.title      = std::string("Keisho ") + SM2_VERSION;
++        window_config.title      = std::string("Daytona Visual Lab — modified Keisho ") + SM2_VERSION;
+         window_config.width      = options.config.window_width;
+         window_config.height     = options.config.window_height;
+ #if defined(__ANDROID__)
+@@ -2694,7 +2694,7 @@ int main(int argc, char** argv)
+         // "Keisho — <game or 'no game'> [Vulkan|OpenGL|Software]", plus the
+         // rate and pause state once the loop is running.
+         const auto build_title = [&]() {
+-            std::string title = std::string("Keisho — ")
++            std::string title = std::string("Daytona Visual Lab — modified Keisho — ")
+                               + (loaded.has_value() ? loaded->game.title : "no game")
+                               + (use_software_renderer
+                                     ? " [Software]"
+diff --git a/src/osd/gui.cpp b/src/osd/gui.cpp
+index dab3f70..50bbdda 100644
+--- a/src/osd/gui.cpp
++++ b/src/osd/gui.cpp
+@@ -1760,6 +1760,8 @@ void Gui::page_about(ui::Kit& kit)
+     }
+     kit.begin_group(tr("Keisho"));
+     kit.info(tr("Version"), nullptr, SM2_VERSION);
++    kit.info("Modified build", nullptr, "Daytona Visual Lab — based on Keisho");
++    kit.info("Upstream", nullptr, "https://github.com/Keisho-Emu/Keisho");
+     kit.info(tr("Copyright"), nullptr, "2025+ Daniel Martin (dmanlfc)");
+     kit.info(tr("Licence"), nullptr, tr("GPL-3.0-or-later with additional terms; see LICENSE and NOTICE."));
+     kit.end_group();
+diff --git a/src/osd/input.cpp b/src/osd/input.cpp
+index d3a94fb..2dcf2c4 100644
+--- a/src/osd/input.cpp
++++ b/src/osd/input.cpp
+@@ -19,6 +19,7 @@
+ #include "core/archive.h"
+ #include "core/log.h"
+ #include "hw/model2.h"
++#include "osd/city_keys.h"
+ #include "osd/drive_command.h"
+ #include "osd/wheel_ffb.h"
+ 
+@@ -32,6 +33,7 @@
+ #include <cctype>
+ #include <cmath>
+ #include <cstdio>
++#include <cstdlib>
+ #include <string>
+ 
+ namespace sm2::osd {
+@@ -2455,6 +2457,7 @@ void Input::poll(hw::Inputs* inputs, const rom::GameSpec& game) const
+ 
+     int         key_count = 0;
+     const bool* keys      = SDL_GetKeyboardState(&key_count);
++    const bool city_mode  = city_keys_enabled(game.name, std::getenv("DAYTONA_CITY_KEYS"));
+     if (keys != nullptr) {
+         gather_keys(&ports[0], keys, key_count, kOperatorKeys);
+         // These fly or steer on the arrows' analog driver and keep their own
+@@ -2462,7 +2465,9 @@ void Input::poll(hw::Inputs* inputs, const rom::GameSpec& game) const
+         if (!is_ski && !is_skichamp && !is_wski && !is_skytgt && !is_vr && !is_wingwar && !is_swa) {
+             gather_keys(&ports[1], keys, key_count, kPlayerOneKeys);
+         }
+-        gather_keys(&ports[2], keys, key_count, kPlayerTwoKeys);
++        if (!city_mode) {
++            gather_keys(&ports[2], keys, key_count, kPlayerTwoKeys);
++        }
+ 
+         // Z X C fire on Wing War and Star Wars Arcade, where their buttons sit.
+         const auto key = [&](SDL_Scancode sc, usize p, u8 bit) {
+@@ -2918,12 +2923,15 @@ void Input::poll(hw::Inputs* inputs, const rom::GameSpec& game) const
+         const auto down = [&](SDL_Scancode sc) {
+             return static_cast<int>(sc) < key_count && keys[sc];
+         };
+-        const bool kleft  = down(SDL_SCANCODE_LEFT);
+-        const bool kright = down(SDL_SCANCODE_RIGHT);
++        const CityKeys city = city_keys_for(game.name, std::getenv("DAYTONA_CITY_KEYS"),
++                                            down(SDL_SCANCODE_A), down(SDL_SCANCODE_D),
++                                            down(SDL_SCANCODE_W), down(SDL_SCANCODE_S));
++        const bool kleft  = down(SDL_SCANCODE_LEFT) || city.left;
++        const bool kright = down(SDL_SCANCODE_RIGHT) || city.right;
+         const bool kup    = down(SDL_SCANCODE_UP);
+         const bool kdown  = down(SDL_SCANCODE_DOWN);
+-        const bool kgas   = down(SDL_SCANCODE_LCTRL);
+-        const bool kbrake = down(SDL_SCANCODE_LALT);
++        const bool kgas   = down(SDL_SCANCODE_LCTRL) || city.gas;
++        const bool kbrake = down(SDL_SCANCODE_LALT) || city.brake;
+         const bool kbat2  = down(SDL_SCANCODE_RCTRL);  // player 2's bat swing
+ 
+         const auto drive = [&](usize ch, bool high) {
+diff --git a/src/render/model3/frame_plan.h b/src/render/model3/frame_plan.h
+index f061cca..e807ef9 100644
+--- a/src/render/model3/frame_plan.h
++++ b/src/render/model3/frame_plan.h
+@@ -82,7 +82,8 @@ struct alignas(16) R3DUniforms {
+     u32   replaceXY;              // its rectangle in the layer, 16 bits each
+     u32   replaceWH;
+     u32   anisoTaps;              // 384: anisotropic taps, 1 is the hardware filter
+-    u32   pad[3];
++    float arcadeStyle;
++    u32   pad[2];
+ };
+ static_assert(sizeof(R3DUniforms) == 400);
+ static_assert(offsetof(R3DUniforms, baseTexInfo) == 160);
+diff --git a/src/render/model3/model3_frame.cpp b/src/render/model3/model3_frame.cpp
+index 08f23b8..476edbb 100644
+--- a/src/render/model3/model3_frame.cpp
++++ b/src/render/model3/model3_frame.cpp
+@@ -22,6 +22,8 @@
+ 
+ #include <algorithm>
+ #include <chrono>
++#include <cmath>
++#include <cstdlib>
+ #include <vector>
+ 
+ namespace sm2::render::model3 {
+@@ -157,6 +159,12 @@ void FrameBuilder::build(const hw::model3::VideoFrame& frame, bool encode_depth)
+     m_scene.build(frame);
+     m_times.scene = since(mark);
+     build_frame_plan(m_scene, encode_depth, {m_textures.page_blank(0), m_textures.page_blank(1)}, m_plan);
++    static const float arcade_style = [] {
++        const char* text = std::getenv("DAYTONA_ARCADE_STYLE");
++        const float value = text ? std::strtof(text, nullptr) : 0.0f;
++        return std::isfinite(value) ? std::clamp(value, 0.0f, 1.0f) : 0.0f;
++    }();
++    for (R3DUniforms& uniforms : m_plan.uniforms) uniforms.arcadeStyle = arcade_style;
+ 
+     // An opaque top layer hides the 3D (Le Mans 24's boot screen draws a full
+     // scene under it, Scud Race's a white flash); skip it unless line-of-sight
+diff --git a/src/render/model3/scene.cpp b/src/render/model3/scene.cpp
+index e03d426..21fbb10 100644
+--- a/src/render/model3/scene.cpp
++++ b/src/render/model3/scene.cpp
+@@ -21,9 +21,12 @@
+ #include "render/model3/scene.h"
+ 
+ #include <algorithm>
++#include <charconv>
+ #include <cmath>
+ #include <cstring>
++#include <cstdlib>
+ #include <limits>
++#include <system_error>
+ 
+ namespace sm2::render::model3 {
+ 
+@@ -121,8 +124,9 @@ void Scene::build(const hw::model3::VideoFrame& frame)
+     m_sunClamp     = frame.sun_clamp;
+ 
+     // ROM model cache is keyed by VROM address.
+-    if (m_vrom.data() != m_cachedVrom || m_vrom.size() != m_cachedVromWords) {
++    if (m_vrom.data() != m_cachedVrom || m_vrom.size() != m_cachedVromWords || m_course_model_bank != frame.course_model_bank) {
+         reset();
++        m_course_model_bank = frame.course_model_bank;
+         m_cachedVrom      = m_vrom.data();
+         m_cachedVromWords = m_vrom.size();
+     }
+@@ -138,8 +142,33 @@ void Scene::build(const hw::model3::VideoFrame& frame)
+         return;
+     }
+ 
++    static const u64 trace_frame = [] {
++        const char* value = std::getenv("DAYTONA_COURSE_SCENE_FRAME");
++        if (!value) return u64{6000};
++        u64 parsed = 0;
++        const char* end = value + std::strlen(value);
++        const auto result = std::from_chars(value, end, parsed);
++        return result.ec == std::errc{} && result.ptr == end && parsed > 0 ? parsed : u64{6000};
++    }();
++    if (frame.frame_number == trace_frame) {
++        if (const char* path = std::getenv("DAYTONA_COURSE_SCENE_TRACE"); path && *path) {
++            m_courseSceneTrace = std::fopen(path, "wx");
++            if (m_courseSceneTrace) {
++                std::fprintf(m_courseSceneTrace, "model,priority,viewport_x,viewport_y,viewport_width,viewport_height");
++                for (int component = 0; component < 16; ++component)
++                    std::fprintf(m_courseSceneTrace, ",matrix_%d", component);
++                std::fprintf(m_courseSceneTrace, "\n");
++            }
++        }
++    }
++
+     RenderViewport(0x800000, 0);  // build model structure
+ 
++    if (m_courseSceneTrace) {
++        std::fclose(m_courseSceneTrace);
++        m_courseSceneTrace = nullptr;
++    }
++
+     // ROM vertex buffer overflow: drop the cache and the models using it.
+     if (m_polyBufferRom.size() >= kMaxRomVerts) {
+         m_polyBufferRom.clear();
+@@ -196,6 +225,10 @@ const u32* Scene::TranslateCullingAddress(u32 addr, u32 words) const
+ const u32* Scene::TranslateModelAddress(u32 modelAddr) const
+ {
+     modelAddr &= 0x00FFFFFF;  // caller should have done this already
++    if (m_course_model_bank) {
++        const auto model = m_course_model_bank->find(modelAddr);
++        if (!model.empty()) return model.data();
++    }
+ 
+     if (modelAddr < 0x100000) {
+         return modelAddr < m_polyRAM.size() ? &m_polyRAM[modelAddr] : nullptr;
+@@ -207,6 +240,10 @@ const u32* Scene::TranslateModelAddress(u32 modelAddr) const
+ const u32* Scene::ModelEnd(u32 modelAddr) const
+ {
+     modelAddr &= 0x00FFFFFF;
++    if (m_course_model_bank) {
++        const auto model = m_course_model_bank->find(modelAddr);
++        if (!model.empty()) return model.data() + model.size();
++    }
+     if (modelAddr < 0x100000) {
+         return m_polyRAM.data() + m_polyRAM.size();
+     }
+@@ -220,6 +257,14 @@ u32 Scene::ColourTableEntry(u32 index) const
+ 
+ bool Scene::DrawModel(u32 modelAddr)
+ {
++    if (m_courseSceneTrace) {
++        const auto& viewport = m_nodes.back().viewport;
++        std::fprintf(m_courseSceneTrace, "%u,%d,%.9g,%.9g,%.9g,%.9g", modelAddr, viewport.priority,
++                     viewport.vpX, viewport.vpY, viewport.vpWidth, viewport.vpHeight);
++        for (const auto component : m_modelMat.current)
++            std::fprintf(m_courseSceneTrace, ",%.9g", component);
++        std::fprintf(m_courseSceneTrace, "\n");
++    }
+     bool cached = false;
+ 
+     const u32* const modelAddress = TranslateModelAddress(modelAddr);
+diff --git a/src/render/model3/scene.h b/src/render/model3/scene.h
+index c2771eb..2e18e76 100644
+--- a/src/render/model3/scene.h
++++ b/src/render/model3/scene.h
+@@ -25,6 +25,8 @@
+ #include "hw/model3/video_frame.h"
+ #include "render/model3/r3d_model.h"
+ 
++#include <cstdio>
++#include <cstdlib>
+ #include <memory>
+ #include <span>
+ #include <unordered_map>
+@@ -34,7 +36,10 @@ namespace sm2::render::model3 {
+ 
+ // Vertex buffer regions: cached ROM models first, then this frame's RAM ones.
+ inline constexpr u32 kMaxRamVerts = 300000;
+-inline constexpr u32 kMaxRomVerts = 1500000;
++inline const u32 kMaxRomVerts = [] {
++    const char* bank = std::getenv("DAYTONA_COURSE_MODEL_BANK");
++    return bank && *bank ? 8000000u : 1500000u;
++}();
+ 
+ inline constexpr float kNearPlane = 1e-3f;
+ 
+@@ -94,6 +99,8 @@ public:
+     [[nodiscard]] bool widens(const Viewport& vp) const;
+ 
+ private:
++    std::FILE* m_courseSceneTrace = nullptr;
++
+     const u32* TranslateCullingAddress(u32 addr, u32 words) const;
+     const u32* TranslateModelAddress(u32 addr) const;
+     [[nodiscard]] const u32* ModelEnd(u32 addr) const;
+@@ -140,6 +147,7 @@ private:
+     std::span<const u32> m_cullingRAMHi;
+     std::span<const u32> m_polyRAM;
+     std::span<const u32> m_vrom;
++    std::shared_ptr<const hw::model3::CourseModelBank> m_course_model_bank;
+     const u32*           m_cachedVrom = nullptr;  // VROM the ROM cache was built from
+     usize                m_cachedVromWords = 0;
+ 
+diff --git a/src/render/vk/model3_pass.cpp b/src/render/vk/model3_pass.cpp
+index 1ed0c2d..4a5ab3d 100644
+--- a/src/render/vk/model3_pass.cpp
++++ b/src/render/vk/model3_pass.cpp
+@@ -332,7 +332,8 @@ bool Model3Pass::create_resources()
+         return false;
+     }
+     for (usize l = 0; l < m_layers.size(); l++) {
+-        if (!create_image(m_layers[l], kColourFormat, m_layer_width[l], TileGen::kHeight, 1, sampled_dst,
++        if (!create_image(m_layers[l], kColourFormat, m_layer_width[l] * m_layer_assets.scale(),
++                          TileGen::kHeight * m_layer_assets.scale(), 1, sampled_dst,
+                           VK_IMAGE_ASPECT_COLOR_BIT)) {
+             return false;
+         }
+@@ -931,8 +932,11 @@ void Model3Pass::read_back_los(BuildSlot& f)
+ void Model3Pass::upload(FrameBuilder& frame, PerFrame& f, VkCommandBuffer cmd)
+ {
+     TextureSheets& sheets = frame.textures();
+-    const usize layer_bytes[2] = {static_cast<usize>(m_layer_width[0]) * TileGen::kHeight * 4,
+-                                  static_cast<usize>(m_layer_width[1]) * TileGen::kHeight * 4};
++    const u32 layer_scale = m_layer_assets.scale();
++    const std::span<const u32> layers[2] = {
++        m_layer_assets.process(frame.layer(0), m_layer_width[0], TileGen::kHeight, 0, frame.frame_number()),
++        m_layer_assets.process(frame.layer(1), m_layer_width[1], TileGen::kHeight, 1, frame.frame_number())};
++    const usize layer_bytes[2] = {layers[0].size_bytes(), layers[1].size_bytes()};
+ 
+     // Staging: both tile layers, then every texture rectangle packed tightly.
+     usize texture_bytes = 0;
+@@ -942,12 +946,13 @@ void Model3Pass::upload(FrameBuilder& frame, PerFrame& f, VkCommandBuffer cmd)
+     if (!ensure_buffer(f.staging, layer_bytes[0] + layer_bytes[1] + texture_bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT)) {
+         return;
+     }
+-    if (frame.layer(0).size_bytes() != layer_bytes[0] || frame.layer(1).size_bytes() != layer_bytes[1]) {
++    if (layer_bytes[0] != static_cast<usize>(m_layer_width[0]) * TileGen::kHeight * 4 * layer_scale * layer_scale
++        || layer_bytes[1] != static_cast<usize>(m_layer_width[1]) * TileGen::kHeight * 4 * layer_scale * layer_scale) {
+         return;
+     }
+     u8* staging = static_cast<u8*>(f.staging.mapped);
+-    m_copies.push_back({staging, frame.layer(0).data(), layer_bytes[0]});
+-    m_copies.push_back({staging + layer_bytes[0], frame.layer(1).data(), layer_bytes[1]});
++    m_copies.push_back({staging, layers[0].data(), layer_bytes[0]});
++    m_copies.push_back({staging + layer_bytes[0], layers[1].data(), layer_bytes[1]});
+ 
+     // Layers: last frame's composite may still sample them; the barrier orders that.
+     for (int l = 0; l < 2; l++) {
+@@ -958,7 +963,7 @@ void Model3Pass::upload(FrameBuilder& frame, PerFrame& f, VkCommandBuffer cmd)
+         VkBufferImageCopy region{};
+         region.bufferOffset     = l == 0 ? 0 : layer_bytes[0];
+         region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+-        region.imageExtent      = {m_layer_width[static_cast<usize>(l)], TileGen::kHeight, 1};
++        region.imageExtent      = {m_layer_width[static_cast<usize>(l)] * layer_scale, TileGen::kHeight * layer_scale, 1};
+         vkCmdCopyBufferToImage(cmd, f.staging.buffer, m_layers[static_cast<usize>(l)].image,
+                                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+         record_image_barrier(cmd, m_layers[static_cast<usize>(l)].image, VK_IMAGE_ASPECT_COLOR_BIT,
+@@ -1420,7 +1425,7 @@ void Model3Pass::composite(const FramePlan& plan, VkImageView native_view, VkCom
+         float uv_scale[2];
+         float clip[2];
+     } push{};
+-    const usize filter = m_smooth_2d ? 1 : 0;
++    const usize filter = m_smooth_2d && m_layer_assets.scale() == 1 ? 1 : 0;
+ 
+     auto draw_layer = [&](int layer) {
+         const LayerDraw& d = plan.layers[layer];
+diff --git a/src/render/vk/model3_pass.h b/src/render/vk/model3_pass.h
+index d719b31..1481b70 100644
+--- a/src/render/vk/model3_pass.h
++++ b/src/render/vk/model3_pass.h
+@@ -21,6 +21,7 @@
+ #pragma once
+ 
+ #include "render/model3/model3_frame.h"
++#include "render/model3/layer_assets.h"
+ #include "render/vk/context.h"
+ #include "render/vk/vk_common.h"
+ 
+@@ -159,6 +160,7 @@ private:
+     // Inputs
+     Image                m_bank;  // two layers, one per page
+     std::array<Image, 2> m_layers;
++    model3::LayerAssets m_layer_assets;
+     std::array<u32, 2>   m_layer_width{};
+     bool                 m_banks_initialised = false;
+     Buffer               m_rom_vertices;
+diff --git a/src/hw/model3/course_drive.h b/src/hw/model3/course_drive.h
+new file mode 100644
+index 0000000..6273771
+--- /dev/null
++++ b/src/hw/model3/course_drive.h
+@@ -0,0 +1,25 @@
++#pragma once
++
++#include <algorithm>
++#include <array>
++#include <cmath>
++#include <optional>
++
++namespace sm2::hw::model3 {
++
++inline std::optional<std::array<unsigned char, 3>> course_drive_inputs(
++    double delta_x, double delta_z, double yaw, double speed)
++{
++    if (!std::isfinite(delta_x) || !std::isfinite(delta_z) || !std::isfinite(yaw)
++        || !std::isfinite(speed) || std::hypot(delta_x, delta_z) < 0.001) return std::nullopt;
++    const double target = std::atan2(-delta_x, -delta_z);
++    const double error = std::remainder(target - yaw, 2 * 3.141592653589793);
++    const double steering = std::clamp(error * 1.8, -1.0, 1.0);
++    const double target_speed = std::clamp(1.0 - std::abs(error) * 0.5, 0.6, 1.0);
++    return std::array<unsigned char, 3>{
++        static_cast<unsigned char>(std::lround(127.5 - steering * 127.5)),
++        static_cast<unsigned char>(speed < target_speed ? 255 : 0),
++        static_cast<unsigned char>(speed > target_speed + 0.08 ? 128 : 0)};
++}
++
++}
+diff --git a/src/hw/model3/course_model_bank.cpp b/src/hw/model3/course_model_bank.cpp
+new file mode 100644
+index 0000000..fd67f01
+--- /dev/null
++++ b/src/hw/model3/course_model_bank.cpp
+@@ -0,0 +1,95 @@
++#include "hw/model3/course_model_bank.h"
++
++#include <miniz.h>
++
++#include <bit>
++#include <fstream>
++#include <stdexcept>
++
++namespace sm2::hw::model3 {
++namespace {
++
++u32 word(std::span<const u8> bytes, usize offset)
++{
++    if (offset > bytes.size() || bytes.size() - offset < 4) throw std::runtime_error("Truncated course model bank");
++    return u32{bytes[offset]} | (u32{bytes[offset + 1]} << 8) | (u32{bytes[offset + 2]} << 16) | (u32{bytes[offset + 3]} << 24);
++}
++
++u32 checksum(std::span<const u8> bytes)
++{
++    return static_cast<u32>(mz_crc32(MZ_CRC32_INIT, bytes.data(), bytes.size()));
++}
++
++u32 validate_model(std::span<const u32> words, u32 expected_polygons)
++{
++    usize cursor = 0;
++    u32 previous = 0, polygons = 0, rendered = 0;
++    while (cursor < words.size()) {
++        if (words.size() - cursor < 7 || words[cursor + 6] == 0) throw std::runtime_error("Invalid course model header");
++        const u32 first = words[cursor], second = words[cursor + 1];
++        const u32 vertices = (first & 64) ? 4 : 3;
++        const u32 mask = first & 15;
++        const u32 shared = static_cast<u32>(std::popcount(mask));
++        if ((mask >> previous) != 0 || shared > vertices) throw std::runtime_error("Invalid course model shared vertices");
++        const usize size = 7 + (vertices - shared) * 4;
++        if (size > words.size() - cursor) throw std::runtime_error("Truncated course model vertices");
++        if ((first & 0x300) != 0x300) rendered += (vertices - 2) * 3 * ((second & 16) ? 2 : 1);
++        cursor += size;
++        previous = vertices;
++        ++polygons;
++        if (polygons > 100000) throw std::runtime_error("Course model polygon limit exceeded");
++        if (second & 4) {
++            if (cursor != words.size() || polygons != expected_polygons) throw std::runtime_error("Course model terminator/count mismatch");
++            return rendered;
++        }
++    }
++    throw std::runtime_error("Unterminated course model");
++}
++
++}
++
++std::shared_ptr<const CourseModelBank> CourseModelBank::load(const std::string& path, std::span<const u8> crom,
++                                                           std::span<const u8> banked, std::span<const u8> vrom)
++{
++    if (!required(vrom) || crom.size() != 0x800000 || banked.size() < 0x4000000 || vrom.size() != 0x4000000)
++        throw std::runtime_error("Course model bank requires its marked Daytona package");
++    std::ifstream input(path, std::ios::binary | std::ios::ate);
++    if (!input || input.tellg() < 40 || input.tellg() > 0x8000000) throw std::runtime_error("Missing or oversized course model bank");
++    std::vector<u8> bytes(static_cast<usize>(input.tellg()));
++    input.seekg(0);
++    input.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
++    if (!input || std::memcmp(bytes.data(), "D2MBANK1", 8) != 0 || word(bytes, 8) != 1)
++        throw std::runtime_error("Invalid course model bank format");
++    const u32 count = word(bytes, 12), body_size = word(bytes, 16), body_crc = word(bytes, 20);
++    const u32 expected_vertices = word(bytes, 36);
++    if (!count || count > 4096 || body_size != bytes.size() - 40 || body_size % 4 || body_size < count * 24
++        || expected_vertices > 5000000 || checksum(std::span<const u8>(bytes).subspan(40)) != body_crc)
++        throw std::runtime_error("Course model bank size/count/checksum mismatch");
++    if (checksum(crom) != word(bytes, 24) || checksum(banked.first(0x4000000)) != word(bytes, 28)
++        || checksum(vrom) != word(bytes, 32) || word(vrom, kMarkerOffset + 8) != body_crc
++        || word(vrom, kMarkerOffset + 12) != count || word(vrom, kMarkerOffset + 16) != word(bytes, 24))
++        throw std::runtime_error("Course model bank does not match loaded ROM regions");
++    auto bank = std::make_shared<CourseModelBank>();
++    bank->m_words.resize(body_size / 4);
++    for (usize index = 0; index < bank->m_words.size(); ++index) bank->m_words[index] = word(bytes, 40 + index * 4);
++    usize expected_offset = count * 24;
++    u64 total_vertices = 0;
++    for (u32 index = 0; index < count; ++index) {
++        const usize entry = 40 + index * 24;
++        const u32 address = word(bytes, entry), offset = word(bytes, entry + 4), size = word(bytes, entry + 8);
++        if (address != (kMarkerOffset + 64 + index * 76) / 4 || offset != expected_offset || !size || size % 4
++            || size > 0x800000 || offset > body_size || size > body_size - offset
++            || checksum(std::span<const u8>(bytes).subspan(40 + offset, size)) != word(bytes, entry + 12))
++            throw std::runtime_error("Invalid course model entry or payload checksum");
++        const auto model = std::span<const u32>(bank->m_words).subspan(offset / 4, size / 4);
++        const u32 rendered = validate_model(model, word(bytes, entry + 16));
++        if (rendered != word(bytes, entry + 20)) throw std::runtime_error("Course model vertex budget mismatch");
++        total_vertices += rendered;
++        bank->m_models.emplace(address, model);
++        expected_offset += size;
++    }
++    if (expected_offset != body_size || total_vertices != expected_vertices) throw std::runtime_error("Course model bank totals mismatch");
++    return bank;
++}
++
++}
+diff --git a/src/hw/model3/course_model_bank.h b/src/hw/model3/course_model_bank.h
+new file mode 100644
+index 0000000..5c4fc3d
+--- /dev/null
++++ b/src/hw/model3/course_model_bank.h
+@@ -0,0 +1,37 @@
++#pragma once
++
++#include "core/types.h"
++
++#include <cstring>
++#include <memory>
++#include <span>
++#include <string>
++#include <unordered_map>
++#include <vector>
++
++namespace sm2::hw::model3 {
++
++class CourseModelBank {
++public:
++    static constexpr usize kMarkerOffset = 0x1420000;
++
++    static bool required(std::span<const u8> vrom)
++    {
++        return vrom.size() >= kMarkerOffset + 64 && std::memcmp(vrom.data() + kMarkerOffset, "D2MBANK1", 8) == 0;
++    }
++
++    static std::shared_ptr<const CourseModelBank> load(const std::string& path, std::span<const u8> crom,
++                                                      std::span<const u8> banked, std::span<const u8> vrom);
++
++    std::span<const u32> find(u32 address) const
++    {
++        const auto found = m_models.find(address);
++        return found == m_models.end() ? std::span<const u32>{} : found->second;
++    }
++
++private:
++    std::vector<u32> m_words;
++    std::unordered_map<u32, std::span<const u32>> m_models;
++};
++
++}
+diff --git a/src/osd/city_keys.h b/src/osd/city_keys.h
+new file mode 100644
+index 0000000..9bc8d6a
+--- /dev/null
++++ b/src/osd/city_keys.h
+@@ -0,0 +1,29 @@
++#pragma once
++
++#include <string_view>
++
++namespace sm2::osd {
++
++struct CityKeys {
++    bool left;
++    bool right;
++    bool gas;
++    bool brake;
++};
++
++[[nodiscard]] inline bool city_keys_enabled(std::string_view game_name, const char* setting)
++{
++    return game_name == "daytona2" && setting != nullptr && std::string_view(setting) == "1";
++}
++
++[[nodiscard]] inline CityKeys city_keys_for(std::string_view game_name, const char* setting,
++                                             bool left_held, bool right_held,
++                                             bool gas_held, bool brake_held)
++{
++    if (!city_keys_enabled(game_name, setting)) {
++        return {false, false, false, false};
++    }
++    return {left_held && !right_held, right_held && !left_held, gas_held, brake_held};
++}
++
++}
+diff --git a/src/render/model3/layer_assets.cpp b/src/render/model3/layer_assets.cpp
+new file mode 100644
+index 0000000..7247abd
+--- /dev/null
++++ b/src/render/model3/layer_assets.cpp
+@@ -0,0 +1,263 @@
++#include "render/model3/layer_assets.h"
++
++#include "core/log.h"
++#include "render/image_write.h"
++
++#include <stb_image.h>
++#include <xbrz.h>
++
++#include <algorithm>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <filesystem>
++#include <limits>
++
++namespace sm2::render::model3 {
++namespace {
++
++u64 hash_pixels(std::span<const u32> pixels, u32 width, u32 height)
++{
++    u64 hash = 14695981039346656037ull;
++    auto add = [&](u32 value) {
++        for (u32 shift = 0; shift < 32; shift += 8) {
++            hash = (hash ^ ((value >> shift) & 255u)) * 1099511628211ull;
++        }
++    };
++    add(width);
++    add(height);
++    for (u32 pixel : pixels) add((pixel >> 24) == 0 ? 0 : pixel);
++    return hash;
++}
++
++u32 over(u32 foreground, u32 background)
++{
++    const u32 alpha = foreground >> 24;
++    const u32 back_alpha = background >> 24;
++    const u32 denominator = alpha * 255 + back_alpha * (255 - alpha);
++    if (denominator == 0) return 0;
++    u32 result = ((denominator + 127) / 255) << 24;
++    for (u32 shift = 0; shift < 24; shift += 8) {
++        const u32 colour = (((foreground >> shift) & 255u) * alpha * 255
++                            + ((background >> shift) & 255u) * back_alpha * (255 - alpha)
++                            + denominator / 2) / denominator;
++        result |= colour << shift;
++    }
++    return result;
++}
++
++}
++
++LayerAssets::LayerAssets()
++{
++    const char* directory = std::getenv("DAYTONA_HD_2D_DIR");
++    const char* dump = std::getenv("DAYTONA_DUMP_2D_DIR");
++    const char* filter = std::getenv("DAYTONA_HUD_FILTER");
++    configure(directory ? directory : "", dump ? dump : "", !filter || std::strcmp(filter, "nearest") != 0);
++}
++
++void LayerAssets::configure(std::string directory, std::string dump_directory, bool edge_scale)
++{
++    m_directory = std::move(directory);
++    m_dump_directory = std::move(dump_directory);
++    m_assets.clear();
++    m_dumped.clear();
++    m_matched.clear();
++    m_signature.clear();
++    m_previous = {};
++    m_output = {};
++    m_last_poll = {};
++    m_edge_scale = edge_scale;
++    if (!m_dump_directory.empty()) {
++        std::error_code error;
++        std::filesystem::create_directories(m_dump_directory, error);
++        if (error) {
++            SM2_WARN("HD layer dump unavailable: %s", error.message().c_str());
++            m_dump_directory.clear();
++        }
++    }
++}
++
++std::string LayerAssets::asset_name(std::span<const u32> pixels, u32 width, u32 height)
++{
++    char name[80];
++    std::snprintf(name, sizeof(name), "hud_%016llx_%ux%u.png",
++                  static_cast<unsigned long long>(hash_pixels(pixels, width, height)), width, height);
++    return name;
++}
++
++void LayerAssets::reload()
++{
++    if (m_directory.empty()) return;
++    const auto now = std::chrono::steady_clock::now();
++    if (now - m_last_poll < std::chrono::seconds(1)) return;
++    m_last_poll = now;
++    std::error_code error;
++    std::vector<std::filesystem::path> paths;
++    for (const auto& entry : std::filesystem::directory_iterator(m_directory, error)) {
++        if (entry.path().extension() == ".png" && entry.path().filename().string().starts_with("hud_")) {
++            paths.push_back(entry.path());
++        }
++    }
++    if (error) return;
++    std::sort(paths.begin(), paths.end());
++    std::string signature;
++    for (const auto& path : paths) {
++        signature += path.filename().string() + ":";
++        signature += std::to_string(std::chrono::duration_cast<std::chrono::nanoseconds>(
++            std::filesystem::last_write_time(path, error).time_since_epoch()).count());
++        signature += ":" + std::to_string(std::filesystem::file_size(path, error)) + ";";
++        if (error) return;
++    }
++    if (signature == m_signature) return;
++    std::unordered_map<std::string, Asset> assets;
++    for (const auto& path : paths) {
++        unsigned long long hash = 0;
++        u32 native_width = 0, native_height = 0;
++        int consumed = 0;
++        const std::string name = path.filename().string();
++        if (std::sscanf(name.c_str(), "hud_%16llx_%ux%u.png%n", &hash, &native_width, &native_height,
++                        &consumed) != 3 || consumed != static_cast<int>(name.size())
++            || native_width == 0 || native_height == 0 || native_width > 1024 || native_height > 384
++            || static_cast<u64>(native_width) * native_height > 32768) continue;
++        int width = 0, height = 0, channels = 0;
++        if (!stbi_info(path.string().c_str(), &width, &height, &channels)
++            || width != static_cast<int>(native_width * 4) || height != static_cast<int>(native_height * 4)) {
++            SM2_WARN("HD HUD requires exact 4x dimensions: %s", name.c_str());
++            continue;
++        }
++        stbi_uc* bytes = stbi_load(path.string().c_str(), &width, &height, &channels, 4);
++        if (!bytes) continue;
++        Asset asset;
++        asset.width = static_cast<u32>(width);
++        asset.height = static_cast<u32>(height);
++        asset.pixels.resize(static_cast<usize>(width) * static_cast<usize>(height));
++        std::memcpy(asset.pixels.data(), bytes, asset.pixels.size() * sizeof(u32));
++        stbi_image_free(bytes);
++        assets.emplace(name, std::move(asset));
++    }
++    m_assets = std::move(assets);
++    m_signature = std::move(signature);
++    m_previous = {};
++    SM2_INFO("HD HUD: loaded %zu editable assets", m_assets.size());
++}
++
++std::span<const u32> LayerAssets::process(std::span<const u32> pixels, u32 width,
++                                         u32 height, u32 layer, u64 frame)
++{
++    if (layer >= 2 || width == 0 || height == 0 || pixels.size() != static_cast<usize>(width) * height)
++        return pixels;
++    if (m_directory.empty() && m_dump_directory.empty()) return pixels;
++    reload();
++    if (!m_dump_directory.empty() && frame % 300 == 0) {
++        const std::string path = m_dump_directory + "/layer_" + std::to_string(layer) + "_" + std::to_string(frame) + ".png";
++        (void)write_png(path, width, height, 4, reinterpret_cast<const u8*>(pixels.data()));
++    }
++    if (m_previous_width[layer] == width && std::equal(pixels.begin(), pixels.end(),
++                                                      m_previous[layer].begin(), m_previous[layer].end()))
++        return scale() == 1 ? pixels : std::span<const u32>(m_output[layer]);
++    m_previous[layer].assign(pixels.begin(), pixels.end());
++    m_previous_width[layer] = width;
++    const u32 factor = scale();
++    const u32 output_width = width * factor;
++    auto& output = m_output[layer];
++    if (factor != 1) {
++        output.resize(pixels.size() * factor * factor);
++        if (m_edge_scale) {
++            auto swap_channels = [](u32 colour) {
++                return (colour & 0xff00ff00u) | ((colour & 0xffu) << 16) | ((colour >> 16) & 0xffu);
++            };
++            std::vector<u32> bgra(pixels.size());
++            std::transform(pixels.begin(), pixels.end(), bgra.begin(), swap_channels);
++            xbrz::scale(factor, bgra.data(), output.data(), static_cast<int>(width), static_cast<int>(height),
++                        xbrz::ColorFormat::ARGB);
++            std::transform(output.begin(), output.end(), output.begin(), swap_channels);
++        } else {
++        for (u32 row = 0; row < height; ++row) {
++            auto* destination = output.data() + static_cast<usize>(row * factor) * output_width;
++            for (u32 column = 0; column < width; ++column)
++                std::fill_n(destination + column * factor, factor, pixels[static_cast<usize>(row) * width + column]);
++            for (u32 subrow = 1; subrow < factor; ++subrow)
++                std::copy_n(destination, output_width, destination + static_cast<usize>(subrow) * output_width);
++        }
++        }
++    }
++    struct Match { const Asset* asset; u32 left; u32 top; };
++    std::vector<Match> matches;
++    std::vector<u8> visited(pixels.size());
++    std::vector<usize> component;
++    for (usize start = 0; start < pixels.size(); ++start) {
++        if (visited[start] || (pixels[start] >> 24) == 0) continue;
++        component.clear();
++        component.push_back(start);
++        visited[start] = 1;
++        u32 left = width, top = height, right = 0, bottom = 0;
++        for (usize cursor = 0; cursor < component.size(); ++cursor) {
++            const usize position = component[cursor];
++            const u32 column = static_cast<u32>(position % width);
++            const u32 row = static_cast<u32>(position / width);
++            left = std::min(left, column); right = std::max(right, column);
++            top = std::min(top, row); bottom = std::max(bottom, row);
++            for (s32 delta_y = -1; delta_y <= 1; ++delta_y) {
++                for (s32 delta_x = -1; delta_x <= 1; ++delta_x) {
++                    const s32 next_x = static_cast<s32>(column) + delta_x;
++                    const s32 next_y = static_cast<s32>(row) + delta_y;
++                    if (next_x < 0 || next_y < 0 || next_x >= static_cast<s32>(width) || next_y >= static_cast<s32>(height)) continue;
++                    const usize next = static_cast<usize>(next_y) * width + static_cast<u32>(next_x);
++                    if (!visited[next] && (pixels[next] >> 24) != 0) {
++                        visited[next] = 1;
++                        component.push_back(next);
++                    }
++                }
++            }
++        }
++        const u32 component_width = right - left + 1;
++        const u32 component_height = bottom - top + 1;
++        if (component_width * component_height > 32768 || component.size() < 3) continue;
++        std::vector<u32> crop(static_cast<usize>(component_width) * component_height);
++        for (usize position : component)
++            crop[(position / width - top) * component_width + position % width - left] = pixels[position];
++        const std::string name = asset_name(crop, component_width, component_height);
++        if (!m_dump_directory.empty() && m_dumped.size() < 10000 && m_dumped.insert(name).second) {
++            (void)write_png(m_dump_directory + "/" + name, component_width, component_height, 4,
++                            reinterpret_cast<const u8*>(crop.data()));
++        }
++        const auto found = m_assets.find(name);
++        if (found == m_assets.end()) continue;
++        for (usize position : component) {
++            const usize base = (position / width * factor) * output_width + position % width * factor;
++            for (u32 subrow = 0; subrow < factor; ++subrow)
++                std::fill_n(output.data() + base + static_cast<usize>(subrow) * output_width, factor, 0u);
++            if (m_edge_scale) {
++                for (s32 delta_y = -1; delta_y <= 1; ++delta_y) {
++                    for (s32 delta_x = -1; delta_x <= 1; ++delta_x) {
++                        const s32 adjacent_x = static_cast<s32>(position % width) + delta_x;
++                        const s32 adjacent_y = static_cast<s32>(position / width) + delta_y;
++                        if (adjacent_x < 0 || adjacent_y < 0 || adjacent_x >= static_cast<s32>(width)
++                            || adjacent_y >= static_cast<s32>(height)) continue;
++                        const usize adjacent = static_cast<usize>(adjacent_y) * width + static_cast<u32>(adjacent_x);
++                        if ((pixels[adjacent] >> 24) != 0) continue;
++                        const usize clear = static_cast<usize>(adjacent_y) * factor * output_width
++                                            + static_cast<u32>(adjacent_x) * factor;
++                        for (u32 subrow = 0; subrow < factor; ++subrow)
++                            std::fill_n(output.data() + clear + static_cast<usize>(subrow) * output_width, factor, 0u);
++                    }
++                }
++            }
++        }
++        matches.push_back({&found->second, left, top});
++        if (m_matched.insert(name).second)
++            SM2_INFO("HD HUD matched %s at frame %llu, layer %u", name.c_str(), static_cast<unsigned long long>(frame), layer);
++    }
++    for (const Match& match : matches) {
++        for (u32 row = 0; row < match.asset->height; ++row) {
++            for (u32 column = 0; column < match.asset->width; ++column) {
++                const usize destination = static_cast<usize>(match.top * factor + row) * output_width + match.left * factor + column;
++                output[destination] = over(match.asset->pixels[static_cast<usize>(row) * match.asset->width + column], output[destination]);
++            }
++        }
++    }
++    return factor == 1 ? pixels : std::span<const u32>(output);
++}
++
++}
+diff --git a/src/render/model3/layer_assets.h b/src/render/model3/layer_assets.h
+new file mode 100644
+index 0000000..d3c0624
+--- /dev/null
++++ b/src/render/model3/layer_assets.h
+@@ -0,0 +1,45 @@
++#pragma once
++
++#include "core/types.h"
++
++#include <array>
++#include <chrono>
++#include <span>
++#include <string>
++#include <unordered_map>
++#include <unordered_set>
++#include <vector>
++
++namespace sm2::render::model3 {
++
++class LayerAssets {
++public:
++    LayerAssets();
++    void configure(std::string directory, std::string dump_directory, bool edge_scale = false);
++    [[nodiscard]] u32 scale() const { return m_directory.empty() ? 1u : 4u; }
++    [[nodiscard]] std::span<const u32> process(std::span<const u32> pixels, u32 width,
++                                             u32 height, u32 layer, u64 frame);
++    [[nodiscard]] static std::string asset_name(std::span<const u32> pixels, u32 width, u32 height);
++
++private:
++    struct Asset {
++        u32 width = 0;
++        u32 height = 0;
++        std::vector<u32> pixels;
++    };
++    void reload();
++
++    std::string m_directory;
++    std::string m_dump_directory;
++    std::unordered_map<std::string, Asset> m_assets;
++    std::unordered_set<std::string> m_dumped;
++    std::unordered_set<std::string> m_matched;
++    std::array<std::vector<u32>, 2> m_previous;
++    std::array<std::vector<u32>, 2> m_output;
++    std::array<u32, 2> m_previous_width{};
++    std::chrono::steady_clock::time_point m_last_poll{};
++    std::string m_signature;
++    bool m_edge_scale = false;
++};
++
++}
