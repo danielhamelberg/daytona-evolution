@@ -1,80 +1,55 @@
 ---
 name: daytona-city-track
-description: Develop the Belém and later Rio native Daytona USA 2 courses, from attributed street geometry through road/collision, AI, scenery and reversible packaging. Use for this project's city-track implementation, not concept art or a standalone racing game.
+description: Use when implementing or debugging native Daytona USA 2 Belém/Rio road geometry, collision, AI, scenery or reversible course packaging; not concept art or a standalone game.
 ---
 
 # Native city tracks
 
-Root: `<checkout-root>`.
-First read `assets/courses/development-handoff.json` and
-`assets/courses/brazil-course-plan.json`. For tool locations read sibling
-`daytona-development/references/project-map.md`; inspect actual code before use.
+Read current `docs/status.md` when present and
+`assets/courses/development-handoff.json` at the project root. They supersede
+old research plans. A skills-maintenance task does not resume track work.
 
-For a public checkout, `<checkout-root>` means this repository's root. Read
-`docs/status.md` first; private evidence is intentionally not distributed.
+Use the sibling development skill's [platform guide](../daytona-development/references/platforms.md)
+and [agent profiles](../daytona-development/references/agent-profiles.md) on a new
+host/model. Install all three project skills together; repository copies under
+`skills/` are the fallback if a sibling is unavailable.
 
-## Current design contract
+## Choose the actual implementation path
 
-Belém — Circuito da Cidade Velha comes first: Docas approach, Ver-o-Peso,
-Sé area and Campina return, with recognizable waterfront and historic streets.
-Rio — Circuito Atlântico follows the Belém playable milestone: proposed
-Copacabana/Arpoador/Ipanema and a possible Lagoa-side return, not yet verified.
-Do not start a parallel Rio implementation unless the user changes the priority.
-Preserve both Sega Evolution and Wild Arcade styles and existing launchers.
+The current compact city courses deform the verified beginner topology:
+192 segments, coupled road/collision, AI lanes, spawns and lap metadata. This is
+not an arbitrary geographic importer. Do not restart completed city work because
+an older plan calls it unimplemented. Use the user's city priority and the current
+handoff rather than assuming Rio is still planning-only.
 
-## Geographic work
+| Work | Read first | Focused test |
+| --- | --- | --- |
+| Belém scenery | `tools/city_scenery.py`, `city_architecture.py`, `city_clock_square.py` in `tools/` | `tests/test_city_scenery.py`, `tests/test_city_architecture.py`, `tests/test_city_clock_square.py` |
+| Rio scenery | `tools/rio_scenery.py` | `tests/test_rio_scenery.py` |
+| Native deformation | `tools/course_layout.py`, `tools/course_compile.py` | `tests/test_course_layout.py`, `tests/test_course_compile.py` |
+| Package bindings | `tools/package_city_course.py` | `tests/test_package_city_course.py` |
 
-Reuse the successful local OSM extract and source-bound Belém route before
-downloading anything. Retain OSM attribution and official landmark references.
-The planner currently hardcodes Belém. Rio requires explicit course selection
-and route validation, not substituting new coordinates under the Belém name.
+Confirm paths and interfaces before edits. Keep the task packet small: one visible
+cue or one geometry invariant, relevant files and an explicit acceptance check.
 
-`closed_route` guarantees no repeated node, not no spatial crossing. It uses
-greedy leg routing, so failure is not proof no valid loop exists. Validate finite
-coordinates, closure, nonzero edges, nonadjacent intersections/touches and
-clearance separately. Distinguish shared adjacent endpoints from actual crossings.
-Mapped centerlines say nothing definitive about road width, elevation or obstacles.
-Use local east/south metres with recorded origin; GeoJSON uses longitude/latitude.
+## Keep the race and city coherent
 
-Before native mapping, establish a reproducible racing centerline and record
-arcade widening, smoothing, scale and other departures from geography. Test seam
-continuity and avoid new intersections or lane-offset foldovers. Do not equate
-a smoothed preview with a validated native road.
+- Belém: river/Docas approach, iron market, clock and tiled historic streets.
+  Rio: oceanfront promenade, distinct granite terrain and coastal street rhythm.
+  Use the references in `docs/status.md`; titles and generic skyline swaps do not
+  establish identity. Do not copy reference photographs or protected game assets.
+- Keep road winding, normals, bank/elevation, lane order, headings, wrap seam,
+  collision, spawns, checkpoint/lap state and minimap consistent. Test identity
+  before large displacements. Reject collapsed quads and unsafe clearances.
+- Keep scenery outside racing lanes/camera paths and within native culling/format
+  limits. Do not disable checks or enlarge bounds just to accept a design.
+- Bind each fresh package to its exact ROM, design, model bank and executable.
+  Preserve old packages. A public clone lacks the private inputs needed to race.
+- For geographic research, retain attribution and local coordinate origin;
+  validate closure, intersections and clearance separately. A mapped centerline
+  or synthetic corridor is not a validated native course.
 
-## Native implementation order
-
-1. Inspect the verified 192-segment beginner topology, lane data, road quads,
-   surface IDs and wrap look-ahead. There is no general geographic importer yet.
-2. Prototype an explicit geographic-to-native coordinate binding in isolated
-   outputs. Determine scale from decoded data, not a guessed metres/unit ratio.
-   Resampling onto existing topology is a candidate approach, not proven support.
-3. Test identity and seam behavior before a large displacement. Preserve winding,
-   normals, bank/elevation meaning, lane order, surface references and native
-   numeric representation. Reject collapsed/reversed quads and unsafe clearances.
-4. Make visible road, collision, barriers, AI lanes/speeds, spawns, checkpoint/lap
-   data and minimap agree. Extending point transforms alone is insufficient:
-   update inverse/normal/heading transforms and dependent geometry tools too.
-5. Build city-specific meshes and compatible culling/placements. Replace scenery
-   that does not belong; old dome/waterfall scenery plus city signs is not delivery.
-   Keep decorative geometry clear of all racing lanes and camera paths.
-6. Bind the native model bank to its exact ROM inputs and design. Package into a
-   fresh directory; inspect CLI help for current required arguments. Test both
-   visual presets at 2x before promoting a new reversible launcher.
-7. Use `daytona-race-validation` for native laps/AI/input and screenshot evidence.
-
-Do not expand compiler limits or disable format checks simply to accept a route.
-If a new mapping cannot be justified, isolate the missing native semantic and
-write a small probe/test before modifying ROM structures. Preserve originals.
-
-## Focused checks
-
-Run the relevant existing tests first, for example:
-
-```sh
-.venv/bin/python -m pytest -q tests/test_city_course_plan.py
-.venv/bin/python -m pytest -q tests/test_course_layout.py tests/test_course_compile.py tests/test_course_surface.py
-```
-
-These are component tests, not playability proof. Add regression cases for each
-new geometry invariant. Update the compact handoff with the next unmet gate;
-keep previews explicitly marked offline until actual native captures exist.
+Run the relevant component checks using the platform guide. Then use
+`daytona-race-validation` for actual driving-camera inspection and new native
+lap/restart evidence. Without runtime/image access, deliver source checks and
+label visual/playability acceptance **unverified**, not passed.

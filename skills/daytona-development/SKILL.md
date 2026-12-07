@@ -1,70 +1,63 @@
 ---
 name: daytona-development
-description: Continue the local Daytona USA 2 / Keisho visual and custom-course project, including Belém first and Rio afterward. Use for implementation, project status, or handoff in daytona-texture-lab; not unrelated emulator projects.
+description: Use when continuing, diagnosing or handing off Daytona Evolution Belém/Rio work in the public source checkout or private Daytona lab, including Windows, Qwen Code and Codex sessions.
 ---
 
 # Daytona development
 
-For a public checkout, `<checkout-root>` means this repository's root. Read
-`docs/status.md` first; private evidence is intentionally not distributed.
+Work on **Daytona USA 2 itself**, not a standalone racer. These instructions
+transfer project knowledge; they do not select a model or certify playability.
 
-## Start cheaply
+## Establish the current task
 
-Project root: `<checkout-root>`.
-Use the project's `.venv/bin/python`. Honor applicable AGENTS.md before edits,
-especially inside vendor trees. Existing uncommitted changes are not disposable.
+1. Locate the checkout/lab root containing `tools/` and `assets/courses/`.
+   Installed skill directories are not the project root. Honor applicable
+   `AGENTS.md` and preserve existing changes.
+2. Read `docs/status.md` when present, then
+   `assets/courses/development-handoff.json`. Current source-bound evidence and
+   the latest user request take precedence over dated plans and skill examples.
+3. Run this skill's `scripts/status.py --lab <project-root>` with Python 3.13.
+   From the public checkout in Windows PowerShell:
 
-1. Run this skill's `scripts/status.py --lab <project-root>` with Python 3.
-   It is read-only, summarizes the handoff, checks route provenance, and reads
-   selected evidence. It does not certify gameplay or run a build.
-2. Read `assets/courses/development-handoff.json`. Treat its dated status as a
-   starting point, not live truth. Verify the files relevant to today's task.
-   If it has `release_planning`, read that design and the next task's linked plan.
-   The release roadmap records later gates; pending tasks are not current support.
-3. Pick the first unfinished dependency-ready task. Read only its source files
-   and nearby tests. Do not reload the huge COURSE-LAB.txt history by default.
-4. State the next concrete artifact and acceptance check, implement it, then
-   run focused tests. Broaden validation when shared compiler/runtime code changes.
-5. Update the handoff with changed paths, actual commands/results, remaining
-   limitations and the next executable step. Keep old evidence intact.
+   ```powershell
+   py -3.13 -X utf8 skills/daytona-development/scripts/status.py --lab .
+   ```
 
-Read [references/project-map.md](references/project-map.md) to locate a subsystem.
-For native city-course work use sibling skill `daytona-city-track/SKILL.md`.
-For capture, input, AI or completion claims use `daytona-race-validation/SKILL.md`.
-If sibling skills are unavailable, read the named project tools and their tests;
-do not invent their behavior or assume a missing dependency succeeded.
+   POSIX: `python3 skills/daytona-development/scripts/status.py --lab .`.
+   For an installed copy, use its actual script path. Exit 0 means no warnings;
+   1 means warnings, including missing private evidence; 2 means invalid input
+   or an inspection error. None establishes a fresh successful race.
+4. Choose one unfinished, dependency-satisfied task within the user's request.
+   A maintenance request does not resume stopped track development. If explicitly
+   asked to resume and no task is `ready`, inspect `queued`/`pending` dependencies,
+   record the selected task as `ready`, and retain the stop history. Do not select
+   a `blocked` task until its named condition is resolved.
 
-## Non-negotiable project boundaries
+## Execute a bounded task
 
-- The requested game is **Daytona USA 2 itself**, not a standalone racer.
-- Belém is first; Rio remains planning-only until Belém's playable milestone,
-  unless the user changes that order. Never rename Switchyard as a city delivery.
-- Preserve original ROMs, saves, presets, prior packages and launchers. Use new
-  output directories. Never fetch replacement commercial ROMs or publish ROM data.
-- Map preview, native compile, emulator launch, race finish, keyboard usability,
-  and human playtest are different milestones. Report only demonstrated ones.
-- Skills do not change the active model or make paid API calls. Do not change
-  model/provider settings, install large models, or initiate external training
-  merely because the user wants cheaper development.
+Use the [platform guide](references/platforms.md) for Windows or a new host;
+use [agent profiles](references/agent-profiles.md) for Qwen3.8-27B,
+Qwen4-35B-A3B or Codex. Load only relevant [source pointers](references/project-map.md).
 
-## Bounded iteration
+Before edits, record: **outcome; input/package; files; focused check; unmet gate**.
+Read the relevant code and nearby tests, reproduce the issue, make one coherent
+change, then run that check. Inspect current CLI `--help`; never invent flags.
+After two failures without a discriminating observation, preserve results and
+isolate the missing assumption rather than repeat a costly capture or weaken tests.
 
-Prefer one testable vertical slice over a large speculative rewrite. For a failed
-experiment, record the hypothesis, observation and next discriminating test.
-Do not repeat an expensive capture without a relevant change or a new diagnostic.
-After two attempts with the same unexplained outcome, preserve evidence and
-report the exact unresolved assumption; continue independent useful work rather
-than weakening a verifier or declaring the whole project impossible.
+Use sibling `daytona-city-track` for geometry/scenery and
+`daytona-race-validation` for race/input/visual proof. If not installed, read their
+repository copies under `skills/`. These skills need no Superpowers installation,
+subagents, paid APIs or particular tool names; use equivalent available tools.
 
-When reverse-engineered semantics are unclear, stop before patching unknown ROM
-offsets. Produce a minimal probe/fixture or a precise question for deeper review.
-Do not replace an unknown format with guesses to keep implementation moving.
+## Boundaries and handoff
 
-Final updates: what changed, what passed, what remains, next task. Include actual
-artifact paths. Never inherit a prior proof after changing its bound inputs.
+Preserve original ROMs, saves, installations and prior evidence. Never publish
+ROMs, extracted assets, private runtime data or unreviewed footage. Source pushes
+and social promotion require separate authorization. Do not alter model/provider
+settings, download weights or change security permissions to follow this skill.
 
-Handoff task states are `ready`, `pending`, `queued`, `done` or `blocked`. Promote
-the next task to `ready` only when its `depends_on` tasks are `done`; status.py
-checks those dependencies. A blocked task needs a concrete reason and next probe.
-For changes to the helper, run `python3 <skill-directory>/scripts/test_status.py`;
-its fixtures do not touch the user's game data.
+Report **changed files; actual command/results; remaining gates; next action**.
+Update the relevant handoff without promoting missing evidence to success.
+Unit tests, synthetic renders, automated driving, normal input and human laps
+are different gates. No finished-city claim until all required gates pass.

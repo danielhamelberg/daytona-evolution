@@ -3,7 +3,7 @@
 import argparse
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 
 DEFAULT_LAB = Path.cwd()
@@ -18,7 +18,8 @@ def digest(path):
 
 
 def inspect(lab):
-    handoff = json.loads((lab / "assets/courses/development-handoff.json").read_text())
+    lab = Path(lab).expanduser().resolve()
+    handoff = json.loads((lab / "assets/courses/development-handoff.json").read_text(encoding="utf-8-sig"))
     if handoff.get("format") != "daytona-development-handoff-v1":
         raise ValueError("Unsupported handoff format")
     states = {task["id"]: task["status"] for task in handoff["tasks"]}
@@ -32,6 +33,10 @@ def inspect(lab):
         if task["status"] == "ready" and task not in ready:
             result["warnings"].append(f"Ready task has unfinished or unknown dependencies: {task['id']}")
     for label, relative in handoff["artifacts"].items():
+        if (not isinstance(relative, str) or not relative or "\\" in relative
+                or PureWindowsPath(relative).drive or PureWindowsPath(relative).root
+                or PurePosixPath(relative).is_absolute() or ".." in PurePosixPath(relative).parts):
+            raise ValueError("Artifact path must be project-relative with forward slashes; it escapes portable scope")
         path = (lab / relative).resolve()
         if not path.is_relative_to(lab.resolve()):
             raise ValueError("Artifact path escapes project root")
@@ -40,7 +45,7 @@ def inspect(lab):
             result["warnings"].append(f"Missing artifact: {label}")
     route_path = lab / handoff["artifacts"]["belem_route"]
     if route_path.is_file():
-        route = json.loads(route_path.read_text())
+        route = json.loads(route_path.read_text(encoding="utf-8-sig"))
         bindings = {}
         for field, artifact in (("source_sha256", "belem_osm"), ("plan_sha256", "city_plan")):
             source = lab / handoff["artifacts"][artifact]
@@ -51,7 +56,7 @@ def inspect(lab):
             result["warnings"].append("Belém draft source bindings are stale or unavailable")
     keyboard_path = lab / handoff["artifacts"]["keyboard_evidence"]
     if keyboard_path.is_file():
-        keyboard = json.loads(keyboard_path.read_text())
+        keyboard = json.loads(keyboard_path.read_text(encoding="utf-8-sig"))
         result["stored_keyboard_result"] = {key: keyboard.get(key) for key in
                                              ("passed", "left_with_gas_samples", "right_with_gas_samples", "scope")}
     return result
@@ -65,7 +70,7 @@ def main():
         result = inspect(arguments.lab)
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.exit(2, f"Cannot inspect handoff: {error}\n")
-    print(json.dumps(result, indent=2, ensure_ascii=False))
+    print(json.dumps(result, indent=2, ensure_ascii=True))
     return 1 if result["warnings"] else 0
 
 

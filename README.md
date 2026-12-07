@@ -48,7 +48,7 @@ The normal launcher disables the automated driver and isolates runtime data by p
 
 ## Skills
 
-The three project skills are in [`skills/`](skills/README.md). Their public copies are portable and do not contain the developer's home path. They do not change models, grant permissions, authorize publication or certify gameplay.
+The three project skills are in [`skills/`](skills/README.md), with Windows PowerShell setup and compact Qwen3.8-27B, Qwen4-35B-A3B and Codex working profiles. `tools/install_skills.py` installs the complete bundle into the shared project-local `.agents/skills/` directory without overwriting existing skills. They do not change models, grant permissions, authorize publication or certify gameplay. The Windows skill workflow is separate from the current macOS-only native capture/input adapters; it does not port the emulator.
 
 ## Publication boundary
 

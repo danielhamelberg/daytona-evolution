@@ -9,6 +9,7 @@ assets/daytona2/
 __pycache__/
 .pytest_cache/
 .publication/
+.agents/skills/
 *.pyc
 *.log
 .DS_Store
