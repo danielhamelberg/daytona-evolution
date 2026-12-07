@@ -61,3 +61,15 @@ unless separately requested.
 - Windows/Linux jobs and a dedicated Windows PowerShell 5.1 smoke step are
   configured but not executed here. Qwen3.8-27B, Qwen4-35B-A3B and Windows gameplay
   remain untested. Publishing/running hosted CI requires separate push approval.
+
+## Approved publication and Windows follow-up
+
+The user subsequently approved publication. Commit `fd0eb48` was pushed to main.
+Hosted run `47721688960` passed all 10 helper and 13 portability tests on Windows,
+and the Linux/macOS portability jobs passed. The PowerShell 5.1 smoke step exposed
+two harness issues: BOM-less script decoding mangled the accented destination,
+and the runner propagated the helper's expected warning exit code after its
+assertions succeeded. Construct the accent by character code and explicitly exit
+0 only after validating the warning code and parsed report. Require a fresh
+hosted run before claiming that PowerShell smoke step passes. These observations
+are not Qwen model or Windows gameplay tests.

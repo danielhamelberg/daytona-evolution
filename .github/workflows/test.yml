@@ -22,7 +22,7 @@ jobs:
         shell: powershell
         run: |
           if ($PSVersionTable.PSVersion.Major -ne 5) { throw 'Expected Windows PowerShell 5.1' }
-          $destination = Join-Path $env:RUNNER_TEMP 'Belém Skills'
+          $destination = Join-Path $env:RUNNER_TEMP ('Bel' + [char]0xE9 + 'm Skills')
           python tools/install_skills.py --destination "$destination" --dry-run
           if ($LASTEXITCODE -ne 0) { throw 'Skill preflight failed' }
           python tools/install_skills.py --destination "$destination"
@@ -32,6 +32,8 @@ jobs:
           if ($LASTEXITCODE -ne 1) { throw 'Expected source-only missing-evidence warnings' }
           $report = $statusJson | ConvertFrom-Json
           if ($report.warnings.Count -lt 1) { throw 'Expected explicit evidence warnings' }
+          Write-Output 'PowerShell 5.1 installation and expected-warning checks passed'
+          exit 0
   source:
     runs-on: macos-latest
     steps:

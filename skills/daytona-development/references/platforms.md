@@ -46,6 +46,11 @@ prefix. Use separate commands and `$LASTEXITCODE`, not `&&` on PowerShell 5.1.
 Read/edit JSON and Markdown as UTF-8. The helper also accepts a UTF-8 BOM; its
 ASCII-escaped JSON preserves Belém correctly even in a legacy console. Store
 handoff artifact paths project-relative with `/`, not drive letters or UNC paths.
+Save PowerShell 5.1 scripts containing non-ASCII literals with a UTF-8 BOM, or
+construct those characters explicitly; BOM-less UTF-8 scripts can be misread.
+In CI, validate the helper's expected warning code and JSON before exiting 0:
+otherwise PowerShell runners may propagate that last native exit code as failure.
+Do not normalize unexpected errors to success.
 
 ## macOS/Linux or an already configured WSL environment
 
